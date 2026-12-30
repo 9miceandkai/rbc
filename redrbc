@@ -4793,7 +4793,7 @@ const function Add(
 	const next_prio = priority or (last_priority + 2)
 
 Priorities[name] = next_prio
-	last_priority = next_prio
+	last_priority = math.max(last_priority, next_prio)
 
 const entry = {
 		Name = name,
@@ -56609,6 +56609,10 @@ const StateConfig = Config.State
 
 const GetPlanters = __DARKLUA_BUNDLE_MODULES.d()
 .GetPlanters
+const Cache = __DARKLUA_BUNDLE_MODULES.d()
+.Cache
+const Player = __DARKLUA_BUNDLE_MODULES.a()
+.LocalPlayer
 const RetryAt = __DARKLUA_BUNDLE_MODULES.cc().RetryAt
 
 const Quests = __DARKLUA_BUNDLE_MODULES.y()
@@ -56633,6 +56637,19 @@ const function disable(id: string, title: string, message: string)
 end
 
 Manager.Add("planters", function()
+
+if StateConfig.rbc_enabled then
+		const ok, data = pcall(Cache)
+		if not ok or type(data) ~= "table" or type(data.RoboChallenges) ~= "table"
+			or data.RoboChallenges.ActiveChallenge ~= nil then
+			return true
+		end
+		const screen = Player.PlayerGui:FindFirstChild"ScreenGui"
+if not screen then return true end
+		const prompt = screen:FindFirstChild"RoboBearPrompt"
+const rewards = screen:FindFirstChild("RewardsPopUp", true)
+		if prompt and prompt.Visible or rewards and rewards.Visible then return true end
+	end
 	if os.clock() < next_wake then
 		return true
 	end
@@ -56681,7 +56698,7 @@ if not QuestPlanters.Plant(quests) or method and not method.Plant() or Context.C
 
 next_wake = os.clock() + CHECK_INTERVAL
 	return true
-end, nil, { "Passive" })
+end, nil, { "Passive" }, assert(Manager.Priorities.rbc) - 1)
 
 const function refresh()
 	next_wake = 0
