@@ -57335,6 +57335,8 @@ const Shops = __DARKLUA_BUNDLE_MODULES.as()
 const Remotes = __DARKLUA_BUNDLE_MODULES.d()
 const Toys = __DARKLUA_BUNDLE_MODULES.cI()
 const WindShrine = __DARKLUA_BUNDLE_MODULES.ad()
+const Player = __DARKLUA_BUNDLE_MODULES.a()
+.LocalPlayer
 
 local next_wake, next_wealth_wake = 0, 0
 local gummy_platform: BasePart?
@@ -57486,6 +57488,18 @@ return best
 end
 
 Manager.Add("toys", function(context, rbc)
+	if StateConfig.rbc_enabled then
+		const ok, data = pcall(Remotes.Cache)
+		if not ok or type(data) ~= "table" or type(data.RoboChallenges) ~= "table"
+			or data.RoboChallenges.ActiveChallenge ~= nil then
+			return true
+		end
+		const screen = Player.PlayerGui:FindFirstChild"ScreenGui"
+if not screen then return true end
+		const prompt = screen:FindFirstChild"RoboBearPrompt"
+const rewards = screen:FindFirstChild("RewardsPopUp", true)
+		if prompt and prompt.Visible or rewards and rewards.Visible then return true end
+	end
 	const wealth_only = rbc == true
 	const wake = if wealth_only then next_wealth_wake else next_wake
 
@@ -57534,7 +57548,7 @@ if wealth_only then
 	end
 
 return true
-end, nil, { "Passive" })
+end, nil, { "Passive" }, assert(Manager.Priorities.rbc) - 1)
 
 const function refresh(value: ConfigValue__DARKLUA_TYPE_b?, _old: ConfigValue__DARKLUA_TYPE_b?, loaded: boolean?)
 	if value == true and not loaded then
