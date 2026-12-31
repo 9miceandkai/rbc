@@ -5847,11 +5847,12 @@ return {
 end __DARKLUA_BUNDLE_MODULES.y=function()local v=__DARKLUA_BUNDLE_MODULES.cache.y if not v then v={c=__modImpl()}__DARKLUA_BUNDLE_MODULES.cache.y=v end return v.c end end do local function __modImpl()
 
 local blue_fields = { ["Blue Flower Field"] = true, ["Bamboo Field"] = true, ["Pine Tree Forest"] = true, ["Stump Field"] = true }
-local function choose_quest(options, preset, highest_cog, allow_convert, round)
+local function choose_quest(options, preset, highest_cog, allow_convert, round, allow_late_hive)
 	if type(options) ~= "table" then
 		return nil
 	end
 	local best_index, best_score, best_color_rank
+	local early_convert_index, early_convert_reward
 	local target = type(preset) == "string" and string.lower(preset) or ""
 	for index, option in ipairs(options) do
 		if type(option) ~= "table" or type(option.Tasks) ~= "table" then
@@ -5863,6 +5864,7 @@ local function choose_quest(options, preset, highest_cog, allow_convert, round)
 		local supported = true
 		local pollen_rank
 local blue_task = false
+		local hive_convert = false
 		for _, quest in ipairs(option.Tasks) do
 			if type(quest) ~= "table" or type(quest.Type) ~= "string" then
 				supported = false
@@ -5872,7 +5874,8 @@ local blue_task = false
 				score -= 10000
 				blocked_convert = true
 			end
-			if quest.Type == "Convert Pollen" and quest.AtHive == true and (tonumber(round) or 0) > 5 then
+			if quest.Type == "Convert Pollen" and quest.AtHive == true then hive_convert = true end
+			if quest.Type == "Convert Pollen" and quest.AtHive == true and (tonumber(round) or 0) > 5 and not allow_late_hive then
 				supported = false
 				break
 			end
@@ -5892,6 +5895,9 @@ local blue_task = false
 		end
 		if supported then
 			local reward = tonumber(option.Reward) or 0
+			if hive_convert and tonumber(round) and tonumber(round) <= 5 and (not early_convert_reward or reward > early_convert_reward) then
+				early_convert_index, early_convert_reward = index, reward
+			end
 			score += if highest_cog then reward else reward * 0.01
 			local color_rank = if blocked_convert then -1 elseif mismatches > 0 then 0 elseif matches > 0 then 2 else 1
 			if pollen_rank and not blocked_convert then color_rank = pollen_rank + 2 end
@@ -5900,6 +5906,9 @@ local blue_task = false
 				best_index, best_score, best_color_rank = index, score, color_rank
 			end
 		end
+	end
+	if early_convert_index and (not best_index or early_convert_reward > (tonumber(options[best_index].Reward) or 0)) then
+		return early_convert_index
 	end
 	return best_index
 end
@@ -6051,6 +6060,12 @@ local last_round
 local finish_seen_at
 local last_signature_at = 0
 local signature_attempts = 0
+local quest_reroll_signature
+local quest_reroll_at = 0
+const HttpService = __DARKLUA_BUNDLE_MODULES.a()
+.HttpService
+const ReplicatedStorage = __DARKLUA_BUNDLE_MODULES.a()
+.ReplicatedStorage
 const ACTION_DELAY = 1.5
 const RETRY_DELAY = 5
 const MAX_ATTEMPTS = 3
@@ -6071,9 +6086,7 @@ local function update(prompt, data, config)
 	if not prompt or not prompt.Visible or type(data) ~= "table" then
 		return false
 	end
-	local frame = prompt:FindFirstChild"MainFrame"
-local box = frame and frame:FindFirstChild"Box"
-if not box then return false end
+	local frame = prompt:FindFirstChild"MainFrame"	local box = frame and frame:FindFirstChild"Box"	if not box then return false end
 
 local finish = box:FindFirstChild"EndScreen"
 if finish and finish.Visible then
@@ -6091,6 +6104,7 @@ if os.clock() - finish_seen_at < 2 then return false end
 		last_round = challenge.Round
 		last_signature = nil
 		signature_attempts = 0
+		quest_reroll_signature = nil
 	end
 	local quest = box:FindFirstChild"QuestSelectScreen"
 local bee = box:FindFirstChild"BeeSelectScreen"
@@ -6122,6 +6136,21 @@ local current, index
 	if screen == "quest" then
 		current = quest
 		index = Selection.ChooseQuest(challenge.ActiveQuestOptions, config.rbc_preset, config.rbc_highest_cog, config.rbc_cog_convert, challenge.Round)
+		if not index and type(challenge.ActiveQuestOptions) == "table" and #challenge.ActiveQuestOptions > 0 and (tonumber(challenge.Round) or 0) > 5 then
+			local ok, option_signature = pcall(HttpService.JSONEncode, HttpService, challenge.ActiveQuestOptions)
+			local reroll = box:FindFirstChild"RerollButton"
+local event = ReplicatedStorage.Events:FindFirstChild"RoboBearReroll"
+if ok and option_signature ~= quest_reroll_signature and reroll and reroll:IsA"GuiButton"and reroll.Visible
+				and reroll.BackgroundTransparency == 0 and event and event:IsA"RemoteEvent"then
+				quest_reroll_signature = option_signature
+				quest_reroll_at = os.clock()
+				event:FireServer()
+				return false
+			end
+			if ok and option_signature == quest_reroll_signature and os.clock() - quest_reroll_at < 5 then return false end
+
+index = Selection.ChooseQuest(challenge.ActiveQuestOptions, config.rbc_preset, config.rbc_highest_cog, true, challenge.Round, true)
+		end
 	elseif screen == "bee" then
 		current = bee
 		local priorities = if config.rbc_preset == "Red" then {
