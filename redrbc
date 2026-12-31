@@ -5846,7 +5846,8 @@ return {
 }
 end __DARKLUA_BUNDLE_MODULES.y=function()local v=__DARKLUA_BUNDLE_MODULES.cache.y if not v then v={c=__modImpl()}__DARKLUA_BUNDLE_MODULES.cache.y=v end return v.c end end do local function __modImpl()
 
-local function choose_quest(options, preset, highest_cog, allow_convert)
+local blue_fields = { ["Blue Flower Field"] = true, ["Bamboo Field"] = true, ["Pine Tree Forest"] = true, ["Stump Field"] = true }
+local function choose_quest(options, preset, highest_cog, allow_convert, round)
 	if type(options) ~= "table" then
 		return nil
 	end
@@ -5860,6 +5861,8 @@ local function choose_quest(options, preset, highest_cog, allow_convert)
 		local matches, mismatches = 0, 0
 		local blocked_convert = false
 		local supported = true
+		local pollen_rank
+local blue_task = false
 		for _, quest in ipairs(option.Tasks) do
 			if type(quest) ~= "table" or type(quest.Type) ~= "string" then
 				supported = false
@@ -5869,7 +5872,16 @@ local function choose_quest(options, preset, highest_cog, allow_convert)
 				score -= 10000
 				blocked_convert = true
 			end
+			if quest.Type == "Convert Pollen" and quest.AtHive == true and (tonumber(round) or 0) > 5 then
+				supported = false
+				break
+			end
 			local color = type(quest.Color) == "string" and string.lower(quest.Color) or nil
+			if color == "blue" or blue_fields[quest.Zone] then blue_task = true end
+			if (tonumber(round) == 5 or tonumber(round) == 10) and quest.Type == "Collect Pollen" then
+				local rank = if color == "red" then 3 elseif color == "white" then 2 elseif color == "blue" then 1 else nil
+				if rank then pollen_rank = if pollen_rank then math.min(pollen_rank, rank) else rank end
+			end
 			if color == target then
 				matches += 1
 				score += 10
@@ -5882,6 +5894,8 @@ local function choose_quest(options, preset, highest_cog, allow_convert)
 			local reward = tonumber(option.Reward) or 0
 			score += if highest_cog then reward else reward * 0.01
 			local color_rank = if blocked_convert then -1 elseif mismatches > 0 then 0 elseif matches > 0 then 2 else 1
+			if pollen_rank and not blocked_convert then color_rank = pollen_rank + 2 end
+			if blue_task and not blocked_convert then color_rank = -0.5 end
 			if best_color_rank == nil or color_rank > best_color_rank or color_rank == best_color_rank and score > best_score then
 				best_index, best_score, best_color_rank = index, score, color_rank
 			end
@@ -6107,7 +6121,7 @@ local current, index
 	end
 	if screen == "quest" then
 		current = quest
-		index = Selection.ChooseQuest(challenge.ActiveQuestOptions, config.rbc_preset, config.rbc_highest_cog, config.rbc_cog_convert)
+		index = Selection.ChooseQuest(challenge.ActiveQuestOptions, config.rbc_preset, config.rbc_highest_cog, config.rbc_cog_convert, challenge.Round)
 	elseif screen == "bee" then
 		current = bee
 		local priorities = if config.rbc_preset == "Red" then {
@@ -54910,7 +54924,19 @@ local function pending(quest, data, task_types, call_stat)
 	return result
 end
 
-return { Pending = pending }
+local function remaining(entry, data, task_types, call_stat)
+	if type(entry) ~= "table" or type(entry.Amount) ~= "number" or type(entry.StartValue) ~= "number" then return nil end
+	local definition = type(task_types) == "table" and task_types[entry.Type]
+	local get_stat = type(definition) == "table" and definition.GetStat
+	if type(get_stat) ~= "function" then return nil end
+	local ok, current
+	if call_stat then ok, current = pcall(call_stat, get_stat, entry, data)
+	else ok, current = pcall(get_stat, entry, data) end
+	if not ok or type(current) ~= "number" then return nil end
+	return math.max(0, entry.Amount - math.max(0, current - entry.StartValue))
+end
+
+return { Pending = pending, Remaining = remaining }
 end __DARKLUA_BUNDLE_MODULES.co=function()local v=__DARKLUA_BUNDLE_MODULES.cache.co if not v then v={c=__modImpl()}__DARKLUA_BUNDLE_MODULES.cache.co=v end return v.c end end do local function __modImpl()
 
 local function has_digital(active_bees, honeycomb)
@@ -55558,7 +55584,11 @@ __DARKLUA_BUNDLE_MODULES.d()
 			local pollen = Services.LocalPlayer.CoreStats.Pollen.Value
 			local capacity = Services.LocalPlayer.CoreStats.Capacity.Value
 			local threshold = if Settings.rbc_preset == "Blue" then 0.5 else 0.25
-			if pollen > 0 and (pollen >= (tonumber(entry.Amount) or math.huge) or capacity > 0 and pollen / capacity >= threshold) then
+			local remaining = Progress.Remaining(entry, data, task_types, function(get_stat, quest, cache)
+				return SecureCall(get_stat, ReplicatedStorage.Quests, quest, cache)
+			end)
+			if pollen > 0 and (remaining and remaining > 0 and pollen >= remaining or capacity > 0 and pollen / capacity >= threshold) then
+				if not walk_to(Services.LocalPlayer.SpawnPos.Value.Position) then return false end
 				for _, task_entry in ipairs(Manager.Fallback) do
 					if task_entry.Name == "convert" then
 						return task_entry.FN(context, true)
