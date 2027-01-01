@@ -55491,38 +55491,39 @@ or not kind or not kind:IsA"ValueBase"or kind.Value ~= "Ticket" then
 	return true
 end
 
-local function buy_drive(data)
-	if purchase_blocked then return false end
-	if type(data.Eggs) ~= "table" then return false end
+local function buy_drive(data, before_quit)
+	if purchase_blocked then return before_quit == true end
+	if type(data.Eggs) ~= "table" or type(data.RoboChallenges) ~= "table" then return before_quit == true end
 	if purchase_pending then
 		local current = tonumber(data.Eggs[purchase_pending.name .. "Drive"]) or 0
 		if current <= purchase_pending.count then
 			if os.clock() < purchase_pending.deadline then return true end
 			purchase_pending = nil
 			purchase_blocked = true
-			warn"RBC: drive purchase not confirmed; purchases paused"			return false
+			warn"RBC: drive purchase not confirmed; purchases paused"			return before_quit == true
 		end
 		purchase_pending = nil
 	end
-	if os.clock() < next_purchase_attempt then return false end
 	local name = DriveSelection.Choose(Settings.rbc_buy_drives, data.Eggs, data.Eggs.Cog, data.RoboChallenges.HighestRound)
 	if not name then return false end
+	if os.clock() < next_purchase_attempt then return before_quit == true end
 	local package = { Category = "Bundle", Type = "Robo Bear " .. name .. " Drive", Amount = 1 }
 	local ok, cost = pcall(SecureCall, ItemPackages.GetCost, ItemPackagesModule, package, data)
-	if not ok or type(cost) ~= "table" then return false end
+	if not ok or type(cost) ~= "table" then return before_quit == true end
 	local costs = if cost[1] then cost else { cost }
 	for _, entry in ipairs(costs) do
-		if type(entry) ~= "table" or type(entry.Amount) ~= "number" then return false end
+		if type(entry) ~= "table" or type(entry.Amount) ~= "number" then return before_quit == true end
 		if entry.Category == "Honey" then
 			if Services.LocalPlayer.CoreStats.Honey.Value < entry.Amount then return false end
 		else
 			local checked, has = pcall(SecureCall, ItemPackages.PlayerHas, ItemPackagesModule, entry, data)
-			if not checked or not has then return false end
+			if not checked then return before_quit == true end
+			if not has then return false end
 		end
 	end
 	if not walk_to(ShopPosition) then next_purchase_attempt = os.clock() + 15; return true end
 	local remote = ReplicatedStorage.Events:FindFirstChild"ItemPackageEvent"
-if not remote or not remote:IsA"RemoteFunction"then return false end
+if not remote or not remote:IsA"RemoteFunction"then return before_quit == true end
 	purchase_pending = { name = name, count = tonumber(data.Eggs[name .. "Drive"]) or 0, deadline = os.clock() + 15 }
 	next_purchase_attempt = os.clock() + 5
 	local called, result = pcall(function() return remote:InvokeServer("Purchase", package) end)
@@ -55571,7 +55572,12 @@ Manager.Add("rbc", function(context)
 	local data = Cache()
 	local challenge = data.RoboChallenges and data.RoboChallenges.ActiveChallenge
 	if type(challenge) ~= "table" and refill_passes(data, context) then return false end
-	if RoundLimit.ShouldQuit(Settings.rbc_quit_at_round, Settings.rbc_disable_at_round_min, challenge) then
+	local quitting = RoundLimit.ShouldQuit(Settings.rbc_quit_at_round, Settings.rbc_disable_at_round_min, challenge)
+	if buy_drive(data, quitting) then
+		if quitting and State.Console then State.Console.Status(true, "RBC: waiting for drive purchase before quit") end
+		return false
+	end
+	if quitting then
 		if os.clock() >= next_quit_attempt then
 			local event = ReplicatedStorage.Events:FindFirstChild"RoboBearRoundEnd"
 if event and event:IsA"RemoteEvent"then
@@ -55581,8 +55587,6 @@ if event and event:IsA"RemoteEvent"then
 		end
 		return false
 	end
-
-if buy_drive(data) then return false end
 	if type(challenge) ~= "table" or challenge.RoundState == "Complete" or challenge.RoundState == "Lost" then
 		if type(challenge) ~= "table" and ((data.Eggs and tonumber(data.Eggs.RoboPass)) or 0) < 1 then
 			if State.Console then State.Console.Status(true, "RBC: no Robo Pass available") end
